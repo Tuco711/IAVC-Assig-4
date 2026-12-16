@@ -1,0 +1,10 @@
+torch==2.15.0
+torchvision==0.29.2
+ultralytics==8.4.243
+opencv-python==5.1.0.95
+numpy==2.5.5
+pandas==3.1.2
+matplotlib==3.11.2
+motmetrics==1.4.0
+lap==0.5.14
+pytest==9.2.0

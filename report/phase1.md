@@ -1,0 +1,52 @@
+# Phase 1: scene configuration (`video_002`)
+
+## Scene representation
+
+`configs/video_002.json`, all coordinates in pixels of the reference frame (t = 10 s):
+
+- `roi`: road area; car parks and the unconnected road at the top right are outside.
+- `ring`: circulating area, bounded by the give-way markings and the exit mouths.
+- Gates `T`, `R`, `B`, `L` (top, right, bottom, left, as in the assignment figure), each with
+  - `queue`: entry lane(s) from the give-way line up to the image border (entry zone = queue zone),
+  - `exit`: exit lane(s),
+  - `yield`: the painted give-way line,
+  - `sector_deg`: angular sector around `center`. The four sectors partition the circle, so every
+    ring crossing maps to exactly one gate and the direction of crossing says entry or exit.
+- `start_s` / `end_s`: 8 s to 711 s, excluding the title overlay and the end card.
+
+Traffic is UK: left-hand driving, clockwise circulation. See `phase1_zones.png`.
+
+## Stabilisation
+
+One homography (frame -> reference) every 5 frames, SIFT + ratio test + MAGSAC, matched directly
+against the reference frame, cached in `~/.cache/miniproj/video_002/`. 4213 of 4214 samples solved
+(the remaining one reuses the previous estimate). Takes about 2.5 min on the M5.
+
+## Validation
+
+**Alignment.** Displacement of 8 static landmarks (chevrons, lane arrows, markings) relative to the
+reference frame, template matching, per-frame median over the landmarks, 49 frames spread over the
+12 minutes (every 15 s plus the sunny window):
+
+| | median | p95 | max |
+|---|---|---|---|
+| no stabilisation | 15.0 px | 26.2 px | 31.9 px |
+| SIFT homography | 0.0 px | 0.5 px | 1.0 px |
+
+See `phase1_alignment.png` (overcast and direct sun). An earlier ORB version looked fine on most
+frames but was ~34 px off at t = 561 s and ~25 px at t = 702 s (long shadows), enough to move the
+north gate off the road; hence SIFT.
+
+**Traffic direction.** YOLO11s-OBB + ByteTrack on 900 frames from t = 60 s: all 44 tracks with a
+clear radial displacement inside a zone moved towards the roundabout in `queue` zones (23) and away
+from it in `exit` zones (21). No in/out label is swapped.
+
+**Queue visibility.** West approach inspected every 15 s over the whole video: the queue never
+reached the image border in the sampled frames (longest queues: 3 to 4 vehicles).
+
+## Notes for later phases
+
+- Phase 5: still flag tracks that first appear at the image border already stopped inside a queue
+  zone (left-truncated wait, a lower bound). A track that first appears mid-zone is an ID break.
+- Phase 5: the OD matrix in the assignment figure has a fifth label `C`. It plausibly means
+  "already circulating when the track starts" (our `no_entry`); to be decided with the OD overlay.
