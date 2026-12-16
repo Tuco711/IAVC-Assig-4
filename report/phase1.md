@@ -41,8 +41,13 @@ north gate off the road; hence SIFT.
 clear radial displacement inside a zone moved towards the roundabout in `queue` zones (23) and away
 from it in `exit` zones (21). No in/out label is swapped.
 
-**Queue visibility.** West approach inspected every 15 s over the whole video: the queue never
-reached the image border in the sampled frames (longest queues: 3 to 4 vehicles).
+Near the image borders, five off-road static objects give median 0 px and p90 <= 1 px over the same
+49 frames. Landmarks painted on the lanes show occasional large errors where traffic covers them.
+
+**Queue visibility.** All four approaches inspected every 15 s over the whole video. T, R and L never
+fill their visible approach in the sampled frames. **B does:** only ~250 px lie between its give-way
+line and the bottom border, and at t = 132, 147 and 162 s both lanes are queued up to the border.
+Waiting times at B during these peaks are left-truncated, i.e. lower bounds (see Phase 5 note).
 
 ## Notes for later phases
 
