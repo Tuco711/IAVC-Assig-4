@@ -69,21 +69,23 @@ def static(vid):
     cfg = json.loads((ROOT / f"configs/video_{vid}.json").read_text())
     ts, dets = detect.load(detect.cache_path(video, cfg["detector"]), detect.settings(cfg))
     stab, roi = scene.Stabilizer(video), np.array(cfg["roi"], np.float32)
-    cells, nb = {}, int((ts[-1] - ts[0]) // 15) + 1
+    cells, sampled = {}, len(ts[::5])
     for t, d in zip(ts[::5], dets[::5]):
         if not len(d):
             continue
         for (x, y), b in zip(scene.to_ref(stab.at(t), d[:, :2]), d):
             if b[5] < 0.1 or cv2.pointPolygonTest(roi, (float(x), float(y)), False) < 0:
                 continue
-            c = cells.setdefault((int(x // 12), int(y // 12)), {"bins": set(), "wh": []})
-            c["bins"].add(int((t - ts[0]) // 15))
-            c["wh"].append(b[2:4])
-    print(f"video_{vid}: most persistent detection sites (static objects: many hits, size spread of a few px)")
-    for (i, j), c in sorted(cells.items(), key=lambda kv: -len(kv[1]["bins"]))[:6]:
-        wh = np.array(c["wh"])
-        print(f"  around ({i * 12 + 6},{j * 12 + 6})  present {100 * len(c['bins']) / nb:5.1f}%  "
-              f"{len(wh):4d} hits  size {np.median(wh[:, 0]):.0f}x{np.median(wh[:, 1]):.0f} +- {wh.std(0).max():.0f}")
+            cells.setdefault((int(x // 12), int(y // 12)), []).append(b[2:4])
+    # a static object is detected in a large share of the frames with an almost constant box size;
+    # a busy lane also fires often, but with a different vehicle (and size) each time
+    found = [(len(v) / sampled, i, j, np.array(v)) for (i, j), v in cells.items()]
+    found = sorted((f for f in found if f[0] >= 0.10 and f[3].std(0).max() <= 6), key=lambda f: -f[0])
+    print(f"video_{vid}: " + ("static candidates" if found else "no static candidates"))
+    for share, i, j, wh in found:
+        print(f"  around ({i * 12 + 6},{j * 12 + 6})  in {100 * share:5.1f}% of frames  "
+              f"size {np.median(wh[:, 0]):.0f}x{np.median(wh[:, 1]):.0f} +- {wh.std(0).max():.0f}")
+
 
 
 VARIANTS = [
