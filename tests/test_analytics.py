@@ -101,3 +101,38 @@ def test_first_seen_at_the_border_or_mid_queue():
 def test_two_vehicles_under_one_id_are_ambiguous():
     j, _ = run([W_IN, (280, 460), MID, (720, 460), E_OUT, E_IN, (720, 540), MID, (280, 540), W_OUT])
     assert j.status[0] == "ambiguous"
+
+
+def queued(x_start, stop_s):
+    """A car that drives east from x_start at 120 px/s, stops at x=280 for stop_s seconds, then crosses."""
+    fps = 30
+    approach = np.arange(x_start, 280, 120 / fps)
+    xs = np.r_[approach, np.full(int(stop_s * fps), 280.0), np.arange(280, 980, 120 / fps)]
+    df = pd.DataFrame({"id": 1, "t": np.arange(len(xs)) / fps, "cx": xs, "cy": 460.0, "w": 55, "h": 25})
+    return an.analyse(df, CFG, (1000, 1000))[0].iloc[0]
+
+
+@pytest.mark.parametrize("stop_s", [0, 3, 12])
+def test_waiting_time_of_an_observed_vehicle(stop_s):
+    j = queued(20, stop_s)
+    assert j.wait_kind == "observed"
+    assert j.wait_s == pytest.approx(stop_s, abs=0.5)
+
+
+def test_vehicle_born_mid_queue_is_excluded_from_waiting_times():
+    assert queued(200, 3).wait_kind == "excluded"
+
+
+def test_vehicle_already_stopped_at_the_border_is_truncated():
+    fps = 30
+    xs = np.r_[np.full(4 * fps, 60.0), np.arange(60, 980, 4.0)]
+    df = pd.DataFrame({"id": 1, "t": np.arange(len(xs)) / fps, "cx": xs, "cy": 460.0, "w": 55, "h": 25})
+    j = an.analyse(df, CFG, (1000, 1000))[0].iloc[0]
+    assert j.wait_kind == "truncated" and j.wait_s == pytest.approx(4, abs=0.5)
+
+
+def test_summary_invariants():
+    j, e = run([W_IN, (280, 460), MID, (720, 460), E_OUT], [E_IN, (720, 540), MID, (280, 540), W_OUT])
+    od, s = an.od_matrix(j, CFG), an.stats(j, e, CFG)
+    assert od.values.sum() == j.status.isin(["complete", "bypass"]).sum() == 2
+    assert od.values.sum() <= min(sum(g["entries"] for g in s.values()), sum(g["exits"] for g in s.values()))
