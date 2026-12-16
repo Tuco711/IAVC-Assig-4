@@ -3,6 +3,7 @@
 All zones in configs/<video>.json are in pixels of the reference frame (the frame at ref_t).
 
 usage: python src/scene.py stabilize videos/video_002.mp4 configs/video_002.json
+       python src/scene.py validate  videos/video_002.mp4 configs/video_002.json
        python src/scene.py overlay   videos/video_002.mp4 configs/video_002.json out.png 10 360 700
        python src/scene.py edit      videos/video_002.mp4 configs/video_002.json
 """
@@ -13,6 +14,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
 
 EVERY = 5  # estimate one homography every N frames; drone drift is slow
 WORK_W = 960  # features are extracted on a downscaled grey frame
@@ -128,7 +131,8 @@ def gate_at(cfg, point):
     return next((name for lo, name in reversed(starts) if lo <= a), starts[-1][1])
 
 
-COLORS = {"T": (80, 80, 255), "R": (40, 200, 255), "B": (255, 140, 40), "L": (230, 70, 230)}
+PALETTE = [(80, 80, 255), (40, 200, 255), (255, 140, 40), (230, 70, 230),
+           (80, 220, 80), (220, 220, 40), (150, 90, 255), (40, 140, 255)]  # BGR, one per gate
 
 
 def draw(frame, cfg, H_to_ref=None):
@@ -139,23 +143,122 @@ def draw(frame, cfg, H_to_ref=None):
         return np.round(to_ref(back, pts)).astype(np.int32)
 
     fill = frame.copy()
-    for name, g in cfg["gates"].items():
-        cv2.fillPoly(fill, [px(g["queue"])], COLORS[name])
-        cv2.fillPoly(fill, [px(g["exit"])], tuple(int(c * .45) for c in COLORS[name]))
+    for i, g in enumerate(cfg.get("gates", {}).values()):
+        color = PALETTE[i % len(PALETTE)]
+        cv2.fillPoly(fill, [px(g["queue"])], color)
+        cv2.fillPoly(fill, [px(g["exit"])], tuple(int(c * .45) for c in color))
     img = cv2.addWeighted(fill, .38, frame, .62, 0)
     cv2.polylines(img, [px(cfg["roi"])], True, (0, 255, 255), 2)
+    if "gates" not in cfg:  # ROI-only scene (detection evaluation)
+        return img
     cv2.polylines(img, [px(cfg["ring"])], True, (255, 255, 255), 2)
     cx, cy = cfg["center"]
+    ring_r = np.linalg.norm(np.array(cfg["ring"]) - cfg["center"], axis=1).mean()
     for name, g in cfg["gates"].items():
         cv2.polylines(img, [px(g["yield"])], False, (0, 255, 0), 4)
         a = math.radians(g["sector_deg"][0])
-        ray = px([(cx + r * math.cos(a), cy + r * math.sin(a)) for r in (160, 340)])
+        ray = px([(cx + r * math.cos(a), cy + r * math.sin(a)) for r in (.6 * ring_r, 1.25 * ring_r)])
         cv2.line(img, tuple(ray[0]), tuple(ray[1]), (255, 255, 255), 1, cv2.LINE_AA)
         for key, label in (("queue", f"{name} in"), ("exit", f"{name} out")):
             p = px(g[key]).mean(0).astype(int) - (38, -8)
             cv2.putText(img, label, tuple(p), 0, .75, (0, 0, 0), 4, cv2.LINE_AA)
             cv2.putText(img, label, tuple(p), 0, .75, (255, 255, 255), 2, cv2.LINE_AA)
     return img
+
+
+def track_paths(video, cfg, t0, t1):
+    """{track id: [points in reference pixels]} from the detector + ByteTrack on [t0, t1]."""
+    import detect
+    from ultralytics.engine.results import Boxes
+    from ultralytics.trackers.byte_tracker import BYTETracker
+    from ultralytics.utils import YAML, IterableSimpleNamespace
+    from ultralytics.utils.checks import check_yaml
+
+    ts, dets = detect.run(video, cfg, t0=t0, t1=t1)
+    tracker = BYTETracker(IterableSimpleNamespace(**YAML.load(check_yaml("bytetrack.yaml"))))
+    stab, paths = Stabilizer(video), {}
+    for t, d in zip(ts, dets):
+        for r in tracker.update(Boxes(detect.to_xyxy(d), (1, 1))):
+            p = to_ref(stab.at(t), [((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)])[0]
+            paths.setdefault(int(r[4]), []).append(p)
+    return paths
+
+
+def validate(video, cfg):
+    """Checks a gate config against reality: alignment over the whole video, in/out direction
+    of every zone and sense of circulation on real tracks. Exits non-zero on a contradiction."""
+    def grad(img):
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        return cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+
+    stab = Stabilizer(video)
+    times = np.linspace(cfg["start_s"] + 0.5, cfg["end_s"] - 0.5, 15)
+    ref_frame = next(frames_at(video, [cfg["ref_t"]]))[1]
+    h, w = ref_frame.shape[:2]
+    off_road = np.full((h, w), 255, np.uint8)  # landmarks: corners outside the ROI
+    cv2.fillPoly(off_road, [np.array(cfg["roi"], np.int32)], 0)
+    off_road[:60], off_road[-60:], off_road[:, :60], off_road[:, -60:] = 0, 0, 0, 0
+    marks = cv2.goodFeaturesToTrack(cv2.cvtColor(ref_frame, cv2.COLOR_BGR2GRAY), 12, 0.01,
+                                    w // 10, mask=off_road)
+    marks = [] if marks is None else marks[:, 0].astype(int)
+    ref, errs = grad(ref_frame), []
+    for t, frame in frames_at(video, list(times)):
+        g = grad(cv2.warpPerspective(frame, stab.at(t), (w, h)))
+        e = []
+        for x, y in marks:
+            win = g[y - 50:y + 51, x - 50:x + 51]
+            r = cv2.matchTemplate(win, ref[y - 20:y + 21, x - 20:x + 21], cv2.TM_CCOEFF_NORMED)
+            _, v, _, loc = cv2.minMaxLoc(r)
+            if v > 0.3:
+                e.append(math.hypot(loc[0] - 30, loc[1] - 30))
+        if len(e) >= 3:
+            errs.append(np.median(e))
+    if errs:
+        print(f"alignment: median {np.median(errs):.1f} px, max {max(errs):.1f} px "
+              f"({len(errs)}/{len(times)} frames, {len(marks)} landmarks)")
+    else:
+        print("alignment: not measurable (no reliable landmarks)")
+
+    t0, t1 = cfg.get("check_s", [cfg["start_s"], min(cfg["end_s"], cfg["start_s"] + 30)])
+    paths = track_paths(video, cfg, t0, t1)
+    center, ok = np.array(cfg["center"]), True
+    min_move = 0.1 * np.linalg.norm(np.array(cfg["ring"]) - center, axis=1).mean()
+
+    def inside(poly, pts):
+        poly = np.array(poly, np.float32)
+        return [p for p in pts if cv2.pointPolygonTest(poly, (float(p[0]), float(p[1])), False) > 0]
+
+    for name, g in cfg["gates"].items():
+        for key, sign in (("queue", -1), ("exit", 1)):
+            right = wrong = 0
+            for pts in paths.values():
+                ins = inside(g[key], pts)
+                if len(ins) < 10:
+                    continue
+                d = np.linalg.norm(ins[-1] - center) - np.linalg.norm(ins[0] - center)
+                if abs(d) < min_move:
+                    continue
+                right += d * sign > 0
+                wrong += d * sign < 0
+            bad = wrong > right
+            ok &= not bad
+            print(f"{name:3s} {key:5s}: {right:2d} tracks as labelled, {wrong:2d} opposite"
+                  + ("   <-- LOOKS SWAPPED" if bad else "   (no evidence)" if right == 0 else ""))
+    cw = ccw = 0
+    for pts in paths.values():
+        ins = inside(cfg["ring"], pts)
+        if len(ins) < 10:
+            continue
+        a = np.unwrap([math.atan2(p[1] - center[1], p[0] - center[0]) for p in ins])
+        turn = math.degrees(a[-1] - a[0])
+        cw += turn > 20
+        ccw += turn < -20
+    agree = {"cw": cw, "ccw": ccw}[cfg["circulation"]]
+    total = cw + ccw
+    print(f"circulation {cfg['circulation']}: {agree}/{total} ring tracks agree")
+    if total and agree / total < 0.9:
+        ok = False
+    sys.exit(0 if ok else "validation found contradictions")
 
 
 def frames_at(video, times):
@@ -183,8 +286,8 @@ def overlay(video, cfg, out, times):
 
 def editable(cfg):
     """(label, list-of-points) for every shape the editor can change. Lists are live."""
-    shapes = [("roi", cfg["roi"]), ("ring", cfg["ring"])]
-    for name, g in cfg["gates"].items():
+    shapes = [("roi", cfg["roi"])] + ([("ring", cfg["ring"])] if "ring" in cfg else [])
+    for name, g in cfg.get("gates", {}).items():
         shapes += [(f"{name} {k}", g[k]) for k in ("queue", "exit", "yield")]
     return shapes
 
@@ -257,6 +360,8 @@ if __name__ == "__main__":
         cfg = json.loads(Path(cfg_path).read_text())
         if cmd == "stabilize":
             stabilize(video, cfg)
+        elif cmd == "validate":
+            validate(video, cfg)
         elif cmd == "overlay":
             overlay(video, cfg, rest[0], [float(x) for x in rest[1:]])
         else:

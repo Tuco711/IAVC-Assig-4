@@ -55,3 +55,19 @@ Waiting times at B during these peaks are left-truncated, i.e. lower bounds (see
   zone (left-truncated wait, a lower bound). A track that first appears mid-zone is an ID break.
 - Phase 5: the OD matrix in the assignment figure has a fifth label `C`. It plausibly means
   "already circulating when the track starts" (our `no_entry`); to be decided with the OD overlay.
+
+## Other scenes of the working set
+
+| Video | Config | Validation (`python src/scene.py validate <video> <config>`) |
+|---|---|---|
+| 003 | full gates NW, NE, SE, SW, clockwise | alignment median 0.0 px; no zone contradicted; 21/21 ring tracks clockwise. NW exit has a single confirming track |
+| 006 | full gates N, E, S, W, counter-clockwise (US) | alignment median 0.7 px; all 8 zones confirmed; 31/31 ring tracks counter-clockwise |
+| 007, 009 | ROI only | night failure case and an 11 s clip: used for detection / qualitative results |
+| 013 | ROI only | not a simple roundabout: trajectories over the full minute show a large share of traffic crossing the junction without entering the ring, so the arm -> ring -> arm gate model does not apply as is |
+
+**Gate assignment rule for Phase 4:** by polygon membership (last `queue` polygon before the ring,
+first `exit` polygon after it). The angular sectors are only a fallback: on 006 the north exit and
+the east entry overlap in angle, so no radial boundary separates them. A test checks that zones of
+different gates do not overlap.
+
+Zone overlays for 003 and 006: `phase1_zones_003.png`, `phase1_zones_006.png`.
