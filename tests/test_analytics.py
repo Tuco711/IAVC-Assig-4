@@ -136,3 +136,41 @@ def test_summary_invariants():
     od, s = an.od_matrix(j, CFG), an.stats(j, e, CFG)
     assert od.values.sum() == j.status.isin(["complete", "bypass"]).sum() == 2
     assert od.values.sum() <= min(sum(g["entries"] for g in s.values()), sum(g["exits"] for g in s.values()))
+
+
+def test_evaluation_matches_vehicles_and_scores_them():
+    import evaluate as ev
+    gt = pd.DataFrame({"entry_gate": ["W", "E", "W"], "exit_gate": ["E", "W", "E"], "t_queue_in": np.nan,
+                       "t_ring_in": [10.0, 20.0, 30.0], "t_ring_out": [15.0, 26.0, 35.0], "wait_s": [2.0, np.nan, 0.0]})
+    sj = pd.DataFrame({"status": ["complete", "complete", "complete"], "entry_gate": ["W", "E", "E"], "exit_gate": ["E", "E", "W"],
+                       "t_ring_in": [10.4, 19.7, 50.0], "travel_s": [5.0, 6.0, 4.0], "wait_s": [2.5, 1.0, 0.0],
+                       "wait_kind": ["observed", "observed", "observed"]})
+    m = ev.vehicle_metrics(gt, sj, (0, 60))
+    assert (m["annotated entries"], m["system entries"], m["matched"]) == (3, 3, 2)
+    assert m["entry gate accuracy"] == 1.0 and m["exit gate accuracy"] == 0.5
+    assert m["waiting time MAE (s)"] == pytest.approx(0.5) and m["waiting time n"] == 1
+
+
+def test_count_table_uses_only_events_inside_the_window():
+    import evaluate as ev
+    events = pd.DataFrame({"kind": ["entry", "entry", "exit"], "gate": ["W", "W", "E"], "t": [5.0, 99.0, 8.0]})
+    t = ev.count_table({"entry": {"W": 2}, "exit": {"E": 1}}, events, (0, 10), ["W", "E"]).set_index(["kind", "gate"])
+    assert t.loc[("entry", "W"), "error"] == -1 and t.loc[("exit", "E"), "error"] == 0
+
+
+def test_annotation_accumulates_stop_and_go():
+    import annotate
+    v = annotate.Vehicle()
+    for key, t in [("q", 1), ("s", 3), ("g", 5), ("s", 7), ("g", 8.5)]:
+        v.mark(key, t)
+    v.mark("i", 10, "W")
+    assert v.row["wait_s"] == pytest.approx(3.5) and v.row["entry_gate"] == "W" and v.row["t_queue_in"] == 1
+
+
+def test_demo_overlay_only_shows_what_has_already_happened():
+    import viz
+    j, e = run([W_IN, (280, 460), MID, (720, 460), E_OUT])
+    before, od_before = viz.snapshot(j, e, ["W", "E"], 0.5)
+    after, od_after = viz.snapshot(j, e, ["W", "E"], 1e9)
+    assert before["W"] == (0, 0, None) and od_before.values.sum() == 0
+    assert after["W"][:2] == (1, 0) and after["E"][:2] == (0, 1) and od_after.loc["W", "E"] == 1

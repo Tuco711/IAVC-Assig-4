@@ -125,8 +125,9 @@ def frames_between(video, ts):
             i += 1
 
 
-def render(video, df, stab, t0, t1, out, trail_s=3.0):
-    """Video of [t0, t1] with a marker, ID and trajectory history per tracked vehicle."""
+def render(video, df, stab, t0, t1, out, trail_s=3.0, decorate=None):
+    """Video of [t0, t1] with a box, ID and trajectory history per tracked vehicle.
+    decorate(frame, t, H_ref_to_frame), if given, draws extra layers on each full-resolution frame."""
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
@@ -154,6 +155,8 @@ def render(video, df, stab, t0, t1, out, trail_s=3.0):
             cv2.polylines(img, [box.astype(np.int32)], True, color, 2, cv2.LINE_AA)
             for thick, c in ((5, (0, 0, 0)), (2, color)):
                 cv2.putText(img, str(r.id), (cx - 14, cy - 38), 0, 0.8, c, thick, cv2.LINE_AA)
+        if decorate:
+            decorate(img, t, back)
         img = cv2.resize(img, (round(img.shape[1] * s) // 2 * 2, round(img.shape[0] * s) // 2 * 2))
         if writer is None:
             writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"avc1"), fps, img.shape[1::-1])

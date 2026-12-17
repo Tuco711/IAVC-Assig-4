@@ -1,0 +1,6 @@
+{
+ "window_s": [625, 675],
+ "source": "crossings counted by the AI assistant on report/phase6_crossings.png, before looking at the system output",
+ "entry": {"T": 7, "R": 9, "B": 9, "L": 10},
+ "exit": {"T": 4, "R": 8, "B": 9, "L": 12}
+}
